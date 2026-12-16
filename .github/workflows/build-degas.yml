@@ -111,8 +111,7 @@ jobs:
           if [ -f "${{ github.workspace }}/anykernel.sh" ]; then
             cp "${{ github.workspace }}/anykernel.sh" "${{ runner.temp }}/AnyKernel3/anykernel.sh"
           else
-            printf '%s
-' "${AK3_SCRIPT}" > "${{ runner.temp }}/AnyKernel3/anykernel.sh"
+            printf '%s' "${AK3_SCRIPT}" > "${{ runner.temp }}/AnyKernel3/anykernel.sh"
           fi
 
       - name: Clone GKI kernel source (android14-6.1.182_r00)
@@ -274,8 +273,7 @@ jobs:
           if [ -f "${{ github.workspace }}/degas_ultra.fragment" ]; then
             cp "${{ github.workspace }}/degas_ultra.fragment" degas_ultra.fragment
           else
-            printf '%s
-' "${DEGAS_FRAGMENT}" > degas_ultra.fragment
+            printf '%s' "${DEGAS_FRAGMENT}" > degas_ultra.fragment
           fi
 
       - name: Compile Xiaomi 14T (degas) Kernel Image
