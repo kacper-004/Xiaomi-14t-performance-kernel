@@ -1,0 +1,320 @@
+# ============================================================================
+# .github/workflows/build-degas.yml — Cloud Builder for Xiaomi 14T (degas)
+# Builds GKI 2.0 (android14-6.1.182_r00) on GitHub's 16 GB RAM runners & uploads AnyKernel3 ZIP
+# ============================================================================
+name: Build Xiaomi 14T (degas) Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      disable_btf:
+        description: 'Disable DEBUG_INFO_BTF (faster link, skips pahole)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+  push:
+    paths:
+      - '.github/workflows/build-degas.yml'
+      - 'degas_ultra.fragment'
+      - 'anykernel.sh'
+
+jobs:
+  build-degas-kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl bc bison flex libssl-dev libelf-dev zip unzip python3 cpio zstd lz4 pahole build-essential ca-certificates
+
+      - name: Download AOSP Clang (clang-r510928)
+        run: |
+          mkdir -p "${{ runner.temp }}/clang-r510928"
+          CLANG_READY=0
+          if [ "clang-r510928" = "clang-r510928" ]; then
+            if curl -fL --retry 3 \
+              "https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/clang-r510928.zip" \
+              -o "${{ runner.temp }}/clang.zip"; then
+              unzip -q "${{ runner.temp }}/clang.zip" -d "${{ runner.temp }}/clang-r510928"
+              rm -f "${{ runner.temp }}/clang.zip"
+              if [ ! -x "${{ runner.temp }}/clang-r510928/bin/clang" ] && [ -x "${{ runner.temp }}/clang-r510928/clang-r510928/bin/clang" ]; then
+                mv "${{ runner.temp }}/clang-r510928/clang-r510928/"* "${{ runner.temp }}/clang-r510928/"
+                rmdir "${{ runner.temp }}/clang-r510928/clang-r510928" || true
+              fi
+              [ -x "${{ runner.temp }}/clang-r510928/bin/clang" ] && CLANG_READY=1
+            fi
+          fi
+          if [ "${CLANG_READY}" -eq 0 ]; then
+            git clone --depth=1 --filter=blob:none --no-checkout -b "android14-release" \
+              https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+              "${{ runner.temp }}/prebuilts_clang"
+            cd "${{ runner.temp }}/prebuilts_clang"
+            TARGET_CLANG=$(git ls-tree -d --name-only HEAD | grep '^clang-r' | sort -V | tail -n 1)
+            git sparse-checkout init --cone
+            git sparse-checkout set "${TARGET_CLANG}"
+            git checkout
+            mv "${TARGET_CLANG}/"* "${{ runner.temp }}/clang-r510928/"
+          fi
+          "${{ runner.temp }}/clang-r510928/bin/clang" --version
+
+      - name: Prepare AnyKernel3 for degas
+        env:
+          AK3_SCRIPT: |
+            ### AnyKernel3 Ramdisk Mod Script — Xiaomi 14T (degas / MT6897)
+            ## osm0sis @ xda-developers | Configured for GKI 2.0 (android14-6.1.182 · SukiSU-Nova)
+
+            ### AnyKernel setup
+            # global properties
+            properties() { '
+            kernel.string=Degas-Ultra (android14-6.1.182 · SukiSU-Nova)
+            do.devicecheck=1
+            do.modules=0
+            do.systemless=1
+            do.cleanup=1
+            do.cleanuponabort=0
+            device.name1=degas
+            device.name2=degas_global
+            supported.versions=14,15
+            supported.patchlevels=
+            '; } # end properties
+
+            ### AnyKernel install
+            ## boot shell variables
+            BLOCK=boot;
+            IS_SLOT_DEVICE=1;
+            RAMDISK_COMPRESSION=auto;
+            PATCH_VBMETA_FLAG=auto;
+
+            # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
+            . tools/ak3-core.sh;
+
+            # IMPORTANT for Xiaomi 14T (degas) GKI 2.0:
+            # Android 14/15 keeps userspace ramdisk in init_boot, NOT in boot.img.
+            # Always use split_boot + flash_boot so ONLY the kernel Image is replaced safely.
+            split_boot;
+
+            flash_boot;
+            ## end boot install
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "${{ runner.temp }}/AnyKernel3"
+          if [ -f "${{ github.workspace }}/anykernel.sh" ]; then
+            cp "${{ github.workspace }}/anykernel.sh" "${{ runner.temp }}/AnyKernel3/anykernel.sh"
+          else
+            printf '%s
+' "${AK3_SCRIPT}" > "${{ runner.temp }}/AnyKernel3/anykernel.sh"
+          fi
+
+      - name: Clone GKI kernel source (android14-6.1.182_r00)
+        run: |
+          git clone --depth=1 -b "android14-6.1.182_r00" \
+            https://android.googlesource.com/kernel/common "${{ runner.temp }}/kernel_common" || \
+            git clone --depth=1 -b "android14-6.1" \
+              https://android.googlesource.com/kernel/common "${{ runner.temp }}/kernel_common"
+
+      - name: Integrate root framework & degas_ultra.fragment
+        working-directory: ${{ runner.temp }}/kernel_common
+        env:
+          DEGAS_FRAGMENT: |
+            # ============================================================================
+            # Xiaomi 14T (degas / MT6897 Dimensity 8300-Ultra) — GKI 2.0 Fragment
+            # Target Base: android14-6.1.182 | Generated by Degas Kernel Studio
+            # Apply via: ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig degas_ultra.fragment
+            # ============================================================================
+
+            # Device & ARM64 Core Identification
+            CONFIG_ARCH_MEDIATEK=y
+            CONFIG_ARM64=y
+            CONFIG_LOCALVERSION="-degas-ultra"
+
+            # Link Time Optimization (Clang LTO): ThinLTO (Recommended GKI)
+            CONFIG_LTO_CLANG_THIN=y
+            # CONFIG_LTO_CLANG_FULL is not set
+
+            # Compiler Optimization Level (KCFLAGS): -O2 (Stable GKI)
+            CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+
+            # LLVM Polly Polyhedral Loop Vectorizer
+            # LLVM Polly disabled for maximum toolchain stability
+
+            # Dead Code Elimination & RELR Relocations
+            CONFIG_RELR=y
+            CONFIG_LD_DEAD_CODE_DATA_ELIMINATION=y
+
+            # Clang CFI & Shadow Call Stack (ARM64)
+            CONFIG_CFI_CLANG=y
+            CONFIG_SHADOW_CALL_STACK=y
+            CONFIG_ARM64_BTI_KERNEL=y
+
+            # Zero-Initialize Stack Variables
+            CONFIG_INIT_STACK_ALL_ZERO=y
+
+            # Kernel Timer Frequency (HZ): 300 Hz (Ideal for 144Hz AMOLED)
+            CONFIG_HZ_300=y
+            CONFIG_HZ=300
+
+            # PELT Load Tracking Half-Life: 8 ms (Hyper-Aggressive Boost)
+            CONFIG_PELT_UTIL_HALFLIFE_8=y
+
+            # Uclamp & EAS Tuning for Cortex-A715 / A510
+            CONFIG_UCLAMP_TASK=y
+            CONFIG_UCLAMP_TASK_GROUP=y
+            CONFIG_ENERGY_MODEL=y
+
+            # Power-Efficient Workqueues & RCU Tuning
+            CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+
+            # Dynamic Tickless Idle (NO_HZ_IDLE)
+            CONFIG_NO_HZ_IDLE=y
+            # CONFIG_NO_HZ_FULL is not set
+
+            # BORE / Custom Scheduler C Patch
+            # CONFIG_SCHED_BORE is not set (Keep clean GKI CFS/EEVDF + Uclamp)
+
+            # Multi-Gen LRU (MGLRU) for LPDDR5X
+            CONFIG_LRU_GEN=y
+            CONFIG_LRU_GEN_ENABLED=y
+
+            # Transparent Huge Pages (MADVISE Mode)
+            CONFIG_TRANSPARENT_HUGEPAGE=y
+            CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+
+            # ARMv9 Hardware Crypto Extensions (AES-CE / SHA2 / NEON)
+            CONFIG_ARM64_CRYPTO=y
+            CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
+            CONFIG_CRYPTO_SHA2_ARM64_CE=y
+            CONFIG_CRYPTO_CHACHA20_NEON=y
+
+            # ZRAM Compression Algorithm: ZSTD (Higher Multitasking Capacity)
+            CONFIG_ZRAM=y
+            CONFIG_CRYPTO_ZSTD=y
+            CONFIG_ZRAM_DEF_COMP_ZSTD=y
+
+            # VM Watermarks & VFS Cache Pressure Tuning
+            # Runtime sysctl VM watermark & VFS cache tuning enabled
+
+            # UFS 4.0 I/O Scheduler & Read-Ahead
+            CONFIG_MQ_IOSCHED_DEADLINE=y
+            # CONFIG_IOSCHED_BFQ is not set
+
+            # Keep KSM / UKSM Disabled (Prevent Micro-Stutters)
+            # CONFIG_KSM is not set
+
+            # TCP BBR + FQ Packet Scheduling
+            CONFIG_TCP_CONG_ADVANCED=y
+            CONFIG_TCP_CONG_BBR=y
+            CONFIG_DEFAULT_BBR=y
+            CONFIG_NET_SCH_FQ=y
+            CONFIG_NET_SCH_FQ_CODEL=y
+
+            # TCP Low-Latency, ECN & Socket Buffer Tuning
+            # Runtime TCP low-latency & socket buffer sysctl tuning enabled
+
+            # eBPF JIT Always-On & Netfilter Flow Offload
+            CONFIG_BPF_JIT=y
+            CONFIG_BPF_JIT_ALWAYS_ON=y
+            CONFIG_NF_FLOW_TABLE=y
+
+            # Built-in Kernel WireGuard
+            CONFIG_WIREGUARD=y
+
+            # Kernel Root Implementation (SukiSU-Nova / BakaSU / KernelSU): SukiSU-Nova (KPROBES + KPM + SUSFS)
+            CONFIG_KSU=y
+            CONFIG_KPROBES=y
+            CONFIG_KRETPROBES=y
+            CONFIG_HAVE_SYSCALL_TRACEPOINTS=y
+            CONFIG_KSU_MANUAL_SU=y
+            CONFIG_KPM=y
+            CONFIG_KALLSYMS=y
+            CONFIG_KALLSYMS_ALL=y
+            CONFIG_KSU_SUSFS=y
+            CONFIG_KSU_SUSFS_SUS_MOUNT=y
+            CONFIG_KSU_SUSFS_SUS_PATH=y
+
+            # Extended SUSFS Spoofing (KSTAT, OverlayFS, Uname)
+            CONFIG_KSU_SUSFS_SUS_KSTAT=y
+            CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
+            CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+            CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+
+            # Undervolt & OPP Power Efficiency Strategy (Dimensity 8300-Ultra): Safe OPP Cap (~2.95 GHz Prime UV Equivalent)
+            # Safe runtime OPP frequency cap (steps Prime A715 down to a lower voltage OPP)
+
+            # Mali-G615 GPU (GED) & Thermal Throttling Behavior: Tuned GED Fast-Boost (Safe Sysfs)
+            # Mali-G615 GED responsive DVFS tuning via /sys/module/ged
+
+            # GKI KMI ABI & Symbol CRC Protection (Critical)
+            CONFIG_MODULES=y
+            CONFIG_MODVERSIONS=y
+            CONFIG_MODULE_UNLOAD=y
+            # Keep KMI_SYMBOL_LIST=android/abi_gki_aarch64_mtk in build.config
+
+            # Trim Unused Kernel Symbols (TRIM_UNUSED_KSYMS)
+            # CONFIG_TRIM_UNUSED_KSYMS is not set
+
+            # RAM Crash Logging (PSTORE / Ramoops)
+            CONFIG_PSTORE=y
+            CONFIG_PSTORE_CONSOLE=y
+            CONFIG_PSTORE_RAM=y
+            CONFIG_PSTORE_PMSG=y
+        run: |
+          echo "Integrating SukiSU-Nova (KPROBES + KPM + SUSFS)..."
+          curl -fsSL "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s main || \
+            curl -fsSL "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s main
+          if [ -f "${{ github.workspace }}/degas_ultra.fragment" ]; then
+            cp "${{ github.workspace }}/degas_ultra.fragment" degas_ultra.fragment
+          else
+            printf '%s
+' "${DEGAS_FRAGMENT}" > degas_ultra.fragment
+          fi
+
+      - name: Compile Xiaomi 14T (degas) Kernel Image
+        working-directory: ${{ runner.temp }}/kernel_common
+        run: |
+          export PATH="${{ runner.temp }}/clang-r510928/bin:${PATH}"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KCFLAGS="-mtune=cortex-a715"
+          OUT_DIR="${{ runner.temp }}/out_degas"
+          MAKE_FLAGS=(
+            "O=${OUT_DIR}"
+            "ARCH=arm64"
+            "LLVM=1"
+            "LLVM_IAS=1"
+            "CROSS_COMPILE=aarch64-linux-gnu-"
+            "CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+            "LTO=thin"
+          )
+          make -j"$(nproc --all)" "${MAKE_FLAGS[@]}" gki_defconfig
+          ./scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" "${OUT_DIR}/.config" degas_ultra.fragment
+          if [ "${{ inputs.disable_btf }}" = "true" ]; then
+            ./scripts/config --file "${OUT_DIR}/.config" --disable DEBUG_INFO_BTF --disable DEBUG_INFO_BTF_MODULES || true
+          fi
+          make -j"$(nproc --all)" "${MAKE_FLAGS[@]}" olddefconfig
+          make -j"$(nproc --all)" "${MAKE_FLAGS[@]}" Image
+
+      - name: Package flashable AnyKernel3 ZIP
+        run: |
+          cp "${{ runner.temp }}/out_degas/arch/arm64/boot/Image" "${{ runner.temp }}/AnyKernel3/Image"
+          mkdir -p "${{ github.workspace }}/dist"
+          OUT_ZIP="${{ github.workspace }}/dist/Degas-Ultra-AnyKernel3-run${{ github.run_number }}.zip"
+          cd "${{ runner.temp }}/AnyKernel3"
+          zip -r9 "${OUT_ZIP}" . -x ".git*" "README.md"
+          ls -lh "${OUT_ZIP}"
+
+      - name: Upload AnyKernel3 ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Degas-Ultra-AnyKernel3-run${{ github.run_number }}
+          path: dist/Degas-Ultra-AnyKernel3-*.zip
+          retention-days: 30
