@@ -85,7 +85,7 @@ jobs:
             do.cleanuponabort=0
             device.name1=degas
             device.name2=degas_global
-            supported.versions=14,15
+            supported.versions=
             supported.patchlevels=
             '; } # end properties
 
@@ -131,10 +131,11 @@ jobs:
             # Apply via: ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig degas_ultra.fragment
             # ============================================================================
 
-            # Device & ARM64 Core Identification
+            # Device & ARM64 Core Identification (Preserve GKI KMI release string)
             CONFIG_ARCH_MEDIATEK=y
             CONFIG_ARM64=y
-            CONFIG_LOCALVERSION="-degas-ultra"
+            CONFIG_LOCALVERSION="-android14-11-degas"
+            # CONFIG_LOCALVERSION_AUTO is not set
 
             # Link Time Optimization (Clang LTO): ThinLTO (Recommended GKI)
             CONFIG_LTO_CLANG_THIN=y
@@ -146,9 +147,8 @@ jobs:
             # LLVM Polly Polyhedral Loop Vectorizer
             # LLVM Polly disabled for maximum toolchain stability
 
-            # Dead Code Elimination & RELR Relocations
+            # RELR Relocations (GKI Binary Compression)
             CONFIG_RELR=y
-            CONFIG_LD_DEAD_CODE_DATA_ELIMINATION=y
 
             # Clang CFI & Shadow Call Stack (ARM64)
             CONFIG_CFI_CLANG=y
@@ -158,12 +158,12 @@ jobs:
             # Zero-Initialize Stack Variables
             CONFIG_INIT_STACK_ALL_ZERO=y
 
-            # Kernel Timer Frequency (HZ): 300 Hz (Ideal for 144Hz AMOLED)
-            CONFIG_HZ_300=y
-            CONFIG_HZ=300
+            # Kernel Timer Frequency (HZ): 250 Hz (Stock GKI / KMI-Safe)
+            CONFIG_HZ_250=y
+            CONFIG_HZ=250
 
-            # PELT Load Tracking Half-Life: 8 ms (Hyper-Aggressive Boost)
-            CONFIG_PELT_UTIL_HALFLIFE_8=y
+            # PELT Load Tracking Half-Life: 32 ms (Stock GKI / KMI-Safe)
+            # Keep stock GKI 32 ms PELT load tracking
 
             # Uclamp & EAS Tuning for Cortex-A715 / A510
             CONFIG_UCLAMP_TASK=y
@@ -184,9 +184,8 @@ jobs:
             CONFIG_LRU_GEN=y
             CONFIG_LRU_GEN_ENABLED=y
 
-            # Transparent Huge Pages (MADVISE Mode)
-            CONFIG_TRANSPARENT_HUGEPAGE=y
-            CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+            # Transparent Huge Pages (Breaks GKI KMI)
+            # CONFIG_TRANSPARENT_HUGEPAGE is not set
 
             # ARMv9 Hardware Crypto Extensions (AES-CE / SHA2 / NEON)
             CONFIG_ARM64_CRYPTO=y
@@ -194,10 +193,10 @@ jobs:
             CONFIG_CRYPTO_SHA2_ARM64_CE=y
             CONFIG_CRYPTO_CHACHA20_NEON=y
 
-            # ZRAM Compression Algorithm: ZSTD (Higher Multitasking Capacity)
+            # ZRAM Compression Algorithm: LZ4 (Lowest Latency / Gaming)
             CONFIG_ZRAM=y
-            CONFIG_CRYPTO_ZSTD=y
-            CONFIG_ZRAM_DEF_COMP_ZSTD=y
+            CONFIG_CRYPTO_LZ4=y
+            CONFIG_ZRAM_DEF_COMP_LZ4=y
 
             # VM Watermarks & VFS Cache Pressure Tuning
             # Runtime sysctl VM watermark & VFS cache tuning enabled
@@ -227,7 +226,7 @@ jobs:
             # Built-in Kernel WireGuard
             CONFIG_WIREGUARD=y
 
-            # Kernel Root Implementation (SukiSU-Nova / BakaSU / KernelSU): SukiSU-Nova (KPROBES + KPM + SUSFS)
+            # Kernel Root Implementation (SukiSU-Nova / BakaSU / KernelSU): SukiSU-Nova (KPROBES + KPM / KMI-Safe)
             CONFIG_KSU=y
             CONFIG_KPROBES=y
             CONFIG_KRETPROBES=y
@@ -236,18 +235,13 @@ jobs:
             CONFIG_KPM=y
             CONFIG_KALLSYMS=y
             CONFIG_KALLSYMS_ALL=y
-            CONFIG_KSU_SUSFS=y
-            CONFIG_KSU_SUSFS_SUS_MOUNT=y
-            CONFIG_KSU_SUSFS_SUS_PATH=y
 
-            # Extended SUSFS Spoofing (KSTAT, OverlayFS, Uname)
-            CONFIG_KSU_SUSFS_SUS_KSTAT=y
-            CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
-            CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-            CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+            # SUSFS Source Flags (Requires susfs4ksu Patch)
+            # CONFIG_KSU_SUSFS is not set (Requires susfs4ksu kernel C patches)
 
-            # Undervolt & OPP Power Efficiency Strategy (Dimensity 8300-Ultra): Safe OPP Cap (~2.95 GHz Prime UV Equivalent)
-            # Safe runtime OPP frequency cap (steps Prime A715 down to a lower voltage OPP)
+            # Undervolt & OPP Power Efficiency Strategy (Dimensity 8300-Ultra): Experimental Mild OPP UV (-25 mV)
+            # EXPERIMENTAL: Apply -25 mV OPP voltage offset in mt6897-opp DTSI / EEM3 hook
+            # Test thoroughly with pstore/ramoops across idle sleep and gaming!
 
             # Mali-G615 GPU (GED) & Thermal Throttling Behavior: Tuned GED Fast-Boost (Safe Sysfs)
             # Mali-G615 GED responsive DVFS tuning via /sys/module/ged
